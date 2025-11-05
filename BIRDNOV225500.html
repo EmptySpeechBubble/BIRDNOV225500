@@ -1925,6 +1925,8 @@ const EMOJI_SETS = {
     EXCITEMENT: ['🤩', '🎉', '🥳', '💃', '🕺', '🙌', '🎊', '🎈', '✨', '💥', '🔥', '⚡', '🌟', '🎆'],
     COMPLAINT: ['😤', '😑', '🙄', '😒', '😮‍💨', '😩', '😫', '🤦', '💢', '😾', '🤨', '😬', '😵'],
     FRIENDSHIP: ['🤝', '💕', '🥰', '😊', '🫂', '💖', '🌈', '✨', '💝', '❤️', '🤗', '😘', '💞'],
+    COURTSHIP: ['💕', '💖', '💝', '💗', '💓', '💞', '💘', '❤️', '🥰', '😍', '😘', '💐', '🌹', '✨', '🦋', '🌸', '💑', '🎵', '🎶'],
+    DRINKING: ['💧', '💦', '🚰', '😌', '😋', '🥤', '☕'],
     MYSTERY: ['👻', '🎃', '🌙', '⭐', '🔮', '🪄', '✨', '🌟', '💫', '🌌', '🕯️', '🗝️', '🔑'],
     ADVENTURE: ['🗺️', '🧭', '⛰️', '🏔️', '🏕️', '🎒', '🥾', '🏹', '⚔️', '🛡️', '🏴‍☠️', '⛵', '🚀'],
     CELEBRATION: ['🎂', '🎁', '🎊', '🎉', '🥳', '🍾', '🥂', '🎈', '🎆', '🎇', '✨', '🎀', '🏅'],
@@ -8384,6 +8386,13 @@ if (timeOfDay < 1 && Math.random() < 0.001) {
                 this.lastDangerEncounter = 0;
                 this.fearLevel = 0; // Increases with danger, decreases over time
 
+                // === COURTSHIP & PAIR BONDING ===
+                this.pairBondPartner = null; // Reference to bonded partner bird
+                this.pairBondStrength = 0; // 0-1.0, increases with interactions
+                this.lastCourtshipDisplay = 0;
+                this.courtshipTarget = null; // Current bird being courted
+                this.isCourtshipMode = false; // True when displaying for courtship vs territorial
+
                 // In the Bird class update method
                 if (this.y > canvas.height * GROUND_HEIGHT_RATIO) {
                     this.y = canvas.height * GROUND_HEIGHT_RATIO;
@@ -10264,7 +10273,39 @@ if ((isRaining || timeOfDay >= 1) && Math.random() < 0.4) { // 40% chance to see
                                 this.state = BIRD_STATES.SHELTERING;
                                 this.stateTimer = 0;
                             }
-                            
+
+                            // === COURTSHIP OPPORTUNITY ===
+                            // Check for courtship opportunities (if not already bonded and enough time has passed)
+                            const now = Date.now();
+                            if (!this.pairBondPartner &&
+                                !this.isWild &&
+                                this.stateTimer > 20000 && // After 20s of perching
+                                now - this.lastCourtshipDisplay > 120000 && // 2min cooldown
+                                Math.random() < 0.005) { // 0.5% chance per frame when perched
+
+                                // Look for potential mate nearby
+                                const potentialMates = birds.filter(b =>
+                                    b !== this &&
+                                    !b.isWild &&
+                                    !b.pairBondPartner && // Not already bonded
+                                    b.birdType.name === this.birdType.name && // Same species
+                                    distance(this.x, this.y, b.x, b.y) < 200 && // Close enough
+                                    (b.state === BIRD_STATES.PERCHED || b.state === BIRD_STATES.FEEDING || b.state === BIRD_STATES.HOPPING)
+                                );
+
+                                if (potentialMates.length > 0) {
+                                    // Start courtship display!
+                                    this.courtshipTarget = potentialMates[Math.floor(Math.random() * potentialMates.length)];
+                                    this.isCourtshipMode = true;
+                                    this.state = BIRD_STATES.TERRITORIAL_DISPLAY;
+                                    this.stateTimer = 0;
+                                    this.lastCourtshipDisplay = now;
+                                    this.perchTarget = null;
+
+                                    debugLog(`💕 ${getBirdName(this)} starting courtship display for ${getBirdName(this.courtshipTarget)}!`);
+                                }
+                            }
+
                         } else {
                             // Moving toward perch
                             const dx = this.perchTarget.x - this.x;
@@ -11299,6 +11340,14 @@ if ((isRaining || timeOfDay >= 1) && Math.random() < 0.4) { // 40% chance to see
                                 this.pecking = false;
                             }
 
+                            // Show drinking emoji occasionally
+                            if (Math.random() < 0.01 && this.stateTimer > 1000) {
+                                const drinkEmojis = EMOJI_SETS.DRINKING;
+                                startEmojiConversation(this, [
+                                    { emoji: drinkEmojis[Math.floor(Math.random() * drinkEmojis.length)], duration: 2000 }
+                                ]);
+                            }
+
                             // Add small ripples if drinking from puddle
                             if (nearestWater.type === 'puddle') {
                                 const puddle = puddles.find(p => p.x === nearestWater.x && p.y === nearestWater.y);
@@ -12123,38 +12172,101 @@ if (this.pathIndex >= this.path.length) {
                         break;
 
                     case BIRD_STATES.TERRITORIAL_DISPLAY:
-                        // Territorial display behavior
-                        if (this.isOnGround) {
-                            // Ground display - hopping toward rival
-                            if (Math.random() < 0.3) {
-                                this.pecking = true;
-                            }
-                        }
-
-                        // Occasional territorial chirps
-                        if (Math.random() < 0.05) {
-                            this.chirp(CHIRP_TYPES.TERRITORIAL, 0.8);
-                        }
-
-                        // End display after duration
-                        if (this.stateTimer > TERRITORIAL_DISPLAY_DURATION) {
-                            // Determine winner based on aggression and flock support
-                            const flockSupport = this.getFlockmates().filter(b =>
-                                distance(b.x, b.y, this.x, this.y) < 150
-                            ).length;
-
-                            if (flockSupport > 0 || this.aggression > 0.7) {
-                                // Victory!
-                                this.chirp(CHIRP_TYPES.VICTORY, 1.2);
-                                debugLog(`${this.birdType.name} won territorial dispute!`);
-                            } else {
-                                // Defeat
-                                this.defeatedRecently = true;
-                                this.defeatTimer = 0;
-                                debugLog(`${this.birdType.name} lost territorial dispute`);
+                        // ENHANCED: Support both territorial and courtship displays
+                        if (this.isCourtshipMode && this.courtshipTarget) {
+                            // === COURTSHIP DISPLAY MODE ===
+                            if (this.isOnGround) {
+                                // Graceful hopping display toward potential mate
+                                if (Math.random() < 0.4) {
+                                    this.pecking = true; // Display movements
+                                }
                             }
 
-                            this.state = BIRD_STATES.FLYING;
+                            // Courtship song chirps (more melodic)
+                            if (Math.random() < 0.08) {
+                                this.chirp(CHIRP_TYPES.SOCIAL, 1.0);
+                            }
+
+                            // Show courtship emojis
+                            if (Math.random() < 0.02 && this.stateTimer > 2000) {
+                                const courtshipEmojis = EMOJI_SETS.COURTSHIP;
+                                startEmojiConversation(this, [
+                                    { emoji: courtshipEmojis[Math.floor(Math.random() * courtshipEmojis.length)], duration: 2500 }
+                                ]);
+                            }
+
+                            // End courtship display after duration
+                            if (this.stateTimer > TERRITORIAL_DISPLAY_DURATION) {
+                                // Check if courtship was successful
+                                if (this.courtshipTarget &&
+                                    !this.courtshipTarget.pairBondPartner &&
+                                    distance(this.x, this.y, this.courtshipTarget.x, this.courtshipTarget.y) < 100) {
+
+                                    // SUCCESS! Form pair bond
+                                    this.pairBondPartner = this.courtshipTarget;
+                                    this.courtshipTarget.pairBondPartner = this;
+                                    this.pairBondStrength = 0.5;
+                                    this.courtshipTarget.pairBondStrength = 0.5;
+
+                                    debugLog(`💕 ${getBirdName(this)} and ${getBirdName(this.courtshipTarget)} formed a pair bond!`);
+
+                                    // Celebration emojis for both birds
+                                    const celebrationEmojis = ['💕', '❤️', '💖', '💝', '🥰'];
+                                    startEmojiConversation(this, [
+                                        { emoji: celebrationEmojis[Math.floor(Math.random() * celebrationEmojis.length)], duration: 3000 }
+                                    ]);
+                                    setTimeout(() => {
+                                        if (this.courtshipTarget) {
+                                            startEmojiConversation(this.courtshipTarget, [
+                                                { emoji: celebrationEmojis[Math.floor(Math.random() * celebrationEmojis.length)], duration: 3000 }
+                                            ]);
+                                        }
+                                    }, 800);
+
+                                    addDiaryEntry(`${this.birdType.name} pair bond formed! Two birds have become mates.`, 'event');
+                                }
+
+                                this.isCourtshipMode = false;
+                                this.courtshipTarget = null;
+                                this.state = BIRD_STATES.FLYING;
+                                this.stateTimer = 0;
+                            }
+                        } else {
+                            // === TERRITORIAL DISPLAY MODE ===
+                            if (this.isOnGround) {
+                                // Ground display - hopping toward rival
+                                if (Math.random() < 0.3) {
+                                    this.pecking = true;
+                                }
+                            }
+
+                            // Occasional territorial chirps
+                            if (Math.random() < 0.05) {
+                                this.chirp(CHIRP_TYPES.TERRITORIAL, 0.8);
+                            }
+
+                            // End display after duration
+                            if (this.stateTimer > TERRITORIAL_DISPLAY_DURATION) {
+                                // Determine winner based on aggression and flock support
+                                const flockSupport = this.getFlockmates().filter(b =>
+                                    distance(b.x, b.y, this.x, this.y) < 150
+                                ).length;
+
+                                if (flockSupport > 0 || this.aggression > 0.7) {
+                                    // Victory!
+                                    this.chirp(CHIRP_TYPES.VICTORY, 1.2);
+                                    debugLog(`${this.birdType.name} won territorial dispute!`);
+                                } else {
+                                    // Defeat
+                                    this.defeatedRecently = true;
+                                    this.defeatTimer = 0;
+                                    debugLog(`${this.birdType.name} lost territorial dispute`);
+                                }
+
+                                this.isCourtshipMode = false;
+                                this.state = BIRD_STATES.FLYING;
+                                this.stateTimer = 0;
+                            }
                         }
                         break;
 
@@ -19649,11 +19761,15 @@ function spawnOwls() {
                 conversationType = 'PHILOSOPHY';
                 primarySet = EMOJI_SETS.PHILOSOPHY;
                 secondarySet = EMOJI_SETS.RANDOM;
-            } else if (typeRoll < 0.35) {
+            } else if (typeRoll < 0.3) {
+                conversationType = 'COURTSHIP';
+                primarySet = EMOJI_SETS.COURTSHIP;
+                secondarySet = EMOJI_SETS.FRIENDSHIP;
+            } else if (typeRoll < 0.4) {
                 conversationType = 'FRIENDSHIP';
                 primarySet = EMOJI_SETS.FRIENDSHIP;
                 secondarySet = EMOJI_SETS.STATES;
-            } else if (typeRoll < 0.5) {
+            } else if (typeRoll < 0.55) {
                 conversationType = 'NATURE';
                 primarySet = EMOJI_SETS.NATURE;
                 secondarySet = EMOJI_SETS.STATES;
