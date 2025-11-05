@@ -3468,9 +3468,10 @@ function createFlower(x, y) {
 
             // Alarm reaction from all birds
             birds.forEach(bird => {
-                if (bird.state !== 'fleeing' && bird.state !== 'hiding') {
-                    bird.state = 'alarmed';
-                    bird.stateTimer = 5000 + Math.random() * 5000;
+                if (bird.state !== BIRD_STATES.FLEEING && bird.state !== BIRD_STATES.SHELTERING) {
+                    // CRITICAL FIX: Use proper state enum instead of string literal
+                    bird.state = BIRD_STATES.ALARM;
+                    bird.stateTimer = 0; // Reset timer for alarm state (1.5s duration)
                 }
             });
 
@@ -9599,10 +9600,18 @@ if (timeOfDay < 1 && Math.random() < 0.001) {
             updateMobbing(deltaTime) {
                 const now = Date.now();
                 if (!this.mobbingTarget || this.stateTimer > MOBBING_DURATION) {
-                    // End mobbing
+                    // CRITICAL FIX: Generate new path after mobbing ends
                     this.isMobbing = false;
                     this.mobbingTarget = null;
                     this.state = BIRD_STATES.FLYING;
+                    this.stateTimer = 0;
+
+                    // Generate escape/retreat path away from former target
+                    const retreatX = this.x + (this.x - (this.mobbingTarget?.x || this.x)) * 2;
+                    const retreatY = canvas.height * 0.3 + Math.random() * canvas.height * 0.2; // Fly to safety
+                    this.generatePath(retreatX, retreatY);
+
+                    debugLog(`${getBirdName(this)} finished mobbing, retreating`);
                     return;
                 }
 
@@ -10171,13 +10180,13 @@ if ((isRaining || timeOfDay >= 1) && Math.random() < 0.4) { // 40% chance to see
                             }
 
                             // Check for baby birds while perched if bird has a nest with babies
-                            // V40 FIX: Only check after minimum perch time and reduce frequency
-                            if (!this.isWild && this.myNest && babyBirds.length > 0 && this.stateTimer > 10000 && Math.random() < 0.001) {
-                                // Check after 10 seconds perched, 0.1% chance per frame (~6% per second)
+                            // CRITICAL FIX: Own nest babies should be checked MORE frequently than orphans
+                            if (!this.isWild && this.myNest && babyBirds.length > 0 && this.stateTimer > 3000 && Math.random() < 0.015) {
+                                // Check after 3 seconds perched, 1.5% chance per frame (HIGHER priority for own nest)
                                 // Check if there are hungry babies in this bird's nest
                                 let hungryBaby = babyBirds.find(baby =>
                                     baby.associatedNest === this.myNest &&
-                                    baby.timeSinceLastMeal > 20 // Reduced threshold from 40
+                                    baby.timeSinceLastMeal > 20 // Lower threshold for own babies
                                 );
 
                                 if (hungryBaby) {
@@ -11941,8 +11950,9 @@ if (this.pathIndex >= this.path.length) {
     }
 
     // V40: Only exit hopping after FULL duration (no early exits for maximum chill)
-    if (this.stateTimer > BIRD_STATE_DURATION.HOPPING && (!this.hopData || this.hopData.phase === "ground")) {
-        // ONLY exit when on ground AND full time elapsed
+    // CRITICAL FIX: Allow exit even if in mid-hop to prevent birds getting stuck
+    if (this.stateTimer > BIRD_STATE_DURATION.HOPPING && (!this.hopData || this.hopData.phase === "ground" || this.stateTimer > BIRD_STATE_DURATION.HOPPING * 1.5)) {
+        // Exit when: on ground AND full time elapsed, OR timeout exceeded (1.5x duration as safety)
         // V40 FIX: Add transitions to other calm ground states
         const transitionRoll = Math.random();
 
@@ -12035,13 +12045,18 @@ if (this.pathIndex >= this.path.length) {
                         // Update pecking behavior
                         this.updatePecking(deltaTime);
 
-                        // Sentinel doesn't peck
+                        // CRITICAL FIX: Transition to SENTINEL state when flag is set
                         if (this.isSentinel) {
+                            this.state = BIRD_STATES.SENTINEL;
+                            this.stateTimer = 0;
                             this.pecking = false;
-                            // Scan for threats
-                            if (Math.random() < 0.02) {
-                                this.chirp(CHIRP_TYPES.SOCIAL, 0.5);
-                            }
+                            debugLog(`${getBirdName(this)} taking sentinel duty`);
+                            break;
+                        }
+
+                        // Normal pecking behavior
+                        if (false) {
+                            // This block is now unreachable but kept for reference
                         } else {
                             // Actually peck
                             this.pecking = this.peckAnimationPhase > 0;
