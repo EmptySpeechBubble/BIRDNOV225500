@@ -6463,27 +6463,81 @@ currentHour = Math.floor(((timeOfDay < 1 ? timeOfDay * 12 : 12 + (timeOfDay - 1)
                 if (!this.isComplete) {
                     // Draw partially built birdhouse
                     const completionRatio = this.materialsCollected / BIRDHOUSE_MATERIALS_NEEDED;
-                    
-                    if (completionRatio > 0.3) {
-                        // Draw partial house body
-                        const partialHeight = this.height * Math.min(1, completionRatio * 1.5);
-                        ctx.fillStyle = '#A0522D';
+
+                    // STAGE 1 (0-30%): T-SHAPED PLATFORM - Birds can perch on this!
+                    if (completionRatio <= 0.3) {
+                        // Draw horizontal crossbeam (the "T" top)
+                        const crossbeamWidth = 30 + (completionRatio / 0.3) * 15; // Grows 30->45px
+                        const crossbeamHeight = 4;
+                        ctx.fillStyle = '#8B4513'; // Darker brown for platform
                         ctx.fillRect(
-                            this.x - this.width/2, 
-                            houseBottom - partialHeight,
-                            this.width * completionRatio,
+                            this.x - crossbeamWidth/2,
+                            houseBottom - this.poleHeight - crossbeamHeight,
+                            crossbeamWidth,
+                            crossbeamHeight
+                        );
+
+                        // Add support brackets under the platform for stability
+                        ctx.fillStyle = '#654321';
+                        // Left bracket
+                        ctx.fillRect(
+                            this.x - crossbeamWidth/2 + 3,
+                            houseBottom - this.poleHeight,
+                            3,
+                            6
+                        );
+                        // Right bracket
+                        ctx.fillRect(
+                            this.x + crossbeamWidth/2 - 6,
+                            houseBottom - this.poleHeight,
+                            3,
+                            6
+                        );
+
+                        // PERCH SPOTS: Store perch locations for birds to use
+                        // Birds will be able to land on the left and right ends of the T-beam
+                        this.constructionPerches = [
+                            { x: this.x - crossbeamWidth/3, y: houseBottom - this.poleHeight - crossbeamHeight - 2 },
+                            { x: this.x + crossbeamWidth/3, y: houseBottom - this.poleHeight - crossbeamHeight - 2 }
+                        ];
+                    }
+
+                    // STAGE 2 (30-70%): WALLS GROWING FROM PLATFORM
+                    if (completionRatio > 0.3) {
+                        // Platform still visible as base
+                        const platformWidth = 45;
+                        ctx.fillStyle = '#8B4513';
+                        ctx.fillRect(
+                            this.x - platformWidth/2,
+                            houseBottom - this.poleHeight - 4,
+                            platformWidth,
+                            4
+                        );
+
+                        // Draw growing house walls
+                        const wallProgress = (completionRatio - 0.3) / 0.4; // 0-1 over 30-70% range
+                        const partialHeight = this.height * wallProgress;
+                        ctx.fillStyle = '#A0522D'; // Saddle brown
+                        ctx.fillRect(
+                            this.x - this.width/2,
+                            houseBottom - this.poleHeight - 4 - partialHeight,
+                            this.width,
                             partialHeight
                         );
+
+                        // Clear construction perches once walls start
+                        this.constructionPerches = null;
                     }
-                    
+
+                    // STAGE 3 (70-100%): ROOF BEING ADDED
                     if (completionRatio > 0.7) {
                         // Draw partial roof
-                        const roofCompletionRatio = (completionRatio - 0.7) * 3.33; // Scale to 0-1
-                        ctx.fillStyle = '#8B4513';
+                        const roofCompletionRatio = (completionRatio - 0.7) / 0.3; // Scale to 0-1
+                        ctx.fillStyle = '#654321'; // Dark brown roof
                         ctx.beginPath();
-                        ctx.moveTo(this.x - this.width/2 - 5, houseBottom - this.height);
-                        ctx.lineTo(this.x + this.width/2 * roofCompletionRatio, houseBottom - this.height);
-                        ctx.lineTo(this.x, houseBottom - this.height - this.roofHeight * roofCompletionRatio);
+                        ctx.moveTo(this.x - this.width/2 - 5, houseBottom - this.poleHeight - 4 - this.height);
+                        ctx.lineTo(this.x + this.width/2 * roofCompletionRatio, houseBottom - this.poleHeight - 4 - this.height);
+                        ctx.lineTo(this.x, houseBottom - this.poleHeight - 4 - this.height - this.roofHeight * roofCompletionRatio);
                         ctx.closePath();
                         ctx.fill();
                     }
@@ -8567,6 +8621,23 @@ if (timeOfDay < 1 && Math.random() < 0.001) {
                     });
                 });
 
+                // Add birdhouse construction platform perches (T-beam perches!)
+                birdhouses.forEach(bh => {
+                    if (!bh.isComplete && bh.constructionPerches) {
+                        // Add perch spots on the T-beam platform during construction
+                        bh.constructionPerches.forEach(perchSpot => {
+                            allPerchPositions.push({
+                                x: perchSpot.x,
+                                y: perchSpot.y,
+                                inLeaves: false,
+                                tree: null,
+                                birdhouse: bh,
+                                isConstructionPlatform: true // Special marker
+                            });
+                        });
+                    }
+                });
+
                 // Add clock number positions as perch spots when clock is enabled
                 if (clockEnabled && window.clockNumberPositions && window.clockNumberPositions.length > 0) {
                     window.clockNumberPositions.forEach(clockSpot => {
@@ -9162,21 +9233,54 @@ if (timeOfDay < 1 && Math.random() < 0.001) {
             findOrCreateBirdhouse() {
                  // Only non-wild birds build birdhouses (day restriction removed)
     if (this.isWild) return;
-                
-                // Check if there's already a birdhouse being built
+
+                // === PAIR BOND INTEGRATION: Check if partner has a birdhouse ===
+                if (this.pairBondPartner) {
+                    // Look for partner's birdhouse
+                    const partnerBirdhouse = birdhouses.find(bh =>
+                        bh.occupants.includes(this.pairBondPartner) ||
+                        this.pairBondPartner.buildingBirdhouse === bh
+                    );
+
+                    if (partnerBirdhouse) {
+                        if (!partnerBirdhouse.isComplete) {
+                            // Partner is building - HELP THEM! (Cooperative building)
+                            this.buildingBirdhouse = partnerBirdhouse;
+                            this.state = BIRD_STATES.BUILDING_BIRDHOUSE;
+                            this.stateTimer = 0;
+                            debugLog(`💕 ${getBirdName(this)} helping partner build love nest at (${partnerBirdhouse.x})`);
+                            return;
+                        } else if (partnerBirdhouse.canAcceptOccupant()) {
+                            // Partner has complete birdhouse with room - MOVE IN!
+                            partnerBirdhouse.addOccupant(this);
+                            this.state = BIRD_STATES.RESTING;
+                            this.stateTimer = 0;
+                            debugLog(`💕 ${getBirdName(this)} moving into partner's birdhouse`);
+                            return;
+                        }
+                    }
+                }
+
+                // Check if there's already a birdhouse being built (no partner or partner has no birdhouse)
                 const incompleteBirdhouse = birdhouses.find(bh => !bh.isComplete);
-                
+
                 if (incompleteBirdhouse) {
                     // Join existing birdhouse construction
                     this.buildingBirdhouse = incompleteBirdhouse;
                     this.state = BIRD_STATES.BUILDING_BIRDHOUSE;
                     this.stateTimer = 0;
-                    debugLog(`Bird joining birdhouse construction at (${incompleteBirdhouse.x})`);
+
+                    // If bird is bonded, notify partner to help
+                    if (this.pairBondPartner && !this.pairBondPartner.buildingBirdhouse) {
+                        debugLog(`💕 ${getBirdName(this)} starting birdhouse, partner should help soon!`);
+                    } else {
+                        debugLog(`Bird joining birdhouse construction at (${incompleteBirdhouse.x})`);
+                    }
                     return;
                 }
-                
 
-                
+
+
                 // Find a spot for a new birdhouse
                 const validSpaces = [];
                 const minDistance = 100; // Minimum distance from other birdhouses
@@ -9251,20 +9355,41 @@ if (timeOfDay < 1 && Math.random() < 0.001) {
             findBirdhouse() {
     // Skip if wild bird
     if (this.isWild) return false;
-    
+
+    // === PAIR BOND INTEGRATION: Prefer partner's birdhouse! ===
+    if (this.pairBondPartner) {
+        const partnerBirdhouse = birdhouses.find(bh =>
+            bh.isComplete &&
+            bh.occupants.includes(this.pairBondPartner) &&
+            bh.canAcceptOccupant()
+        );
+
+        if (partnerBirdhouse) {
+            // Partner is in a birdhouse with room - JOIN THEM!
+            closestBirdhouse = partnerBirdhouse;
+            debugLog(`💕 ${getBirdName(this)} going to sleep with partner in shared birdhouse`);
+
+            // Fly to birdhouse
+            this.state = BIRD_STATES.FLYING;
+            this.stateTimer = 0;
+            this.generatePath(partnerBirdhouse.x, partnerBirdhouse.y - 20);
+            return true;
+        }
+    }
+
     // Find available birdhouses
-    const availableBirdhouses = birdhouses.filter(bh => 
+    const availableBirdhouses = birdhouses.filter(bh =>
         bh.isComplete && bh.canAcceptOccupant()
     );
-    
+
     if (availableBirdhouses.length === 0) {
         return false; // No available birdhouses
     }
-    
+
     // Choose closest birdhouse
     let closestBirdhouse = null;
     let minDistance = Infinity;
-    
+
     for (const birdhouse of availableBirdhouses) {
         const dist = distance(this.x, this.y, birdhouse.x, birdhouse.y);
         if (dist < minDistance) {
@@ -10789,15 +10914,50 @@ if ((isRaining || timeOfDay >= 1) && Math.random() < 0.4) { // 40% chance to see
                             if (this.materialsHeld > 0) {
                                 const isComplete = this.buildingBirdhouse.addMaterial();
                                 debugLog(`Bird added ${this.hasSpecialTwig ? 'special ' : ''}material to birdhouse at (${this.buildingBirdhouse.x}, ${this.buildingBirdhouse.y}). Materials: ${this.buildingBirdhouse.materialsCollected}/${BIRDHOUSE_MATERIALS_NEEDED}`);
-                                
+
+                                // === COUPLE BUILDING EMOJIS ===
+                                // Show building progress emojis (occasional)
+                                if (Math.random() < 0.15) {
+                                    const buildingEmojis = this.pairBondPartner ?
+                                        ['🏡', '💕', '🔨', '🪵', '❤️', '🏠'] : // Couple building
+                                        ['🔨', '🪵', '🏗️', '🏠']; // Solo building
+                                    startEmojiConversation(this, [
+                                        { emoji: buildingEmojis[Math.floor(Math.random() * buildingEmojis.length)], duration: 2000 }
+                                    ]);
+                                }
+
                                 this.materialsHeld = 0;
                                 this.hasSpecialTwig = false;
-                                
+
                                 // If birdhouse is complete, perch on it
                                 if (this.buildingBirdhouse.isComplete) {
                                     // Add bird as occupant
                                     this.buildingBirdhouse.addOccupant(this);
-                                    
+
+                                    // === COMPLETION CELEBRATION ===
+                                    if (this.pairBondPartner) {
+                                        // Couple completed their love nest!
+                                        addDiaryEntry(`💕 ${this.birdType.name} pair completed their love nest! The bonded couple now has a home together.`, 'event');
+
+                                        // Both birds show celebration emojis
+                                        const celebrationEmojis = ['🏡', '💕', '🎉', '❤️', '🏠'];
+                                        startEmojiConversation(this, [
+                                            { emoji: celebrationEmojis[Math.floor(Math.random() * celebrationEmojis.length)], duration: 3000 }
+                                        ]);
+
+                                        // Partner celebrates too if they exist
+                                        setTimeout(() => {
+                                            if (this.pairBondPartner) {
+                                                startEmojiConversation(this.pairBondPartner, [
+                                                    { emoji: celebrationEmojis[Math.floor(Math.random() * celebrationEmojis.length)], duration: 3000 }
+                                                ]);
+                                            }
+                                        }, 500);
+                                    } else {
+                                        // Solo bird completed birdhouse
+                                        addDiaryEntry(`${this.birdType.name} completed a birdhouse!`, 'event');
+                                    }
+
                                     // Rest at birdhouse
                                     this.state = BIRD_STATES.RESTING;
                                     this.stateTimer = 0;
